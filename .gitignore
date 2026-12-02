@@ -16,3 +16,4 @@ frontend/.env.cloud.local
 AGENTS.local.md
 CLAUDE.local.md
 ANTIGRAVITY.local.md
+bin/
