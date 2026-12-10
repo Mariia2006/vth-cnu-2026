@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { renderRosterUI, isValidMatchResult, resolveHalUrl } from './main.js';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { renderRosterUI, isValidMatchResult, resolveHalUrl, loadRoster, transferCaptain } from './main.js';
 
 describe('HATEOAS UI Contract Tests (ua.cdu.edu.fotius.fspm.valorant)', () => {
     beforeEach(() => {
@@ -131,5 +131,150 @@ describe('resolveHalUrl (follow links, never rebuild routes)', () => {
         const out = resolveHalUrl('/api/v1/rosters/r-101/lock');
         expect(out.endsWith('/api/v1/rosters/r-101/lock')).toBe(true);
         expect(out).not.toBe('/api/v1/rosters/r-101/lock'); // something was prefixed
+    });
+});
+
+// тести для передачі капітанства
+describe('Captain transfer HATEOAS & API handling (/rosters/{id}/captain)', () => {
+    beforeEach(() => {
+        localStorage.setItem('jwt_token', 'test-jwt-token');
+        document.body.innerHTML = `
+            <div id="env-mode-badge"></div>
+            <div id="auth-box"></div>
+            <div id="user-select"></div>
+            <div id="roster-header"></div>
+            <div id="agents-grid"></div>
+            <div id="hateoas-actions"></div>
+        `;
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        localStorage.clear();
+    });
+
+    it('GIVEN _links.transfer_captain is present THEN renders Make Captain button only for non-captain members', () => {
+        const roster = {
+            id: 'r-101',
+            captainId: 'p-001',
+            mapName: 'Ascent',
+            status: 'DRAFT',
+            members: [
+                { slot: 1, playerId: 'p-001', playerTag: 'Alpha#001', agentKey: 'jett', roleType: 'CAPTAIN' },
+                { slot: 2, playerId: 'p-002', playerTag: 'Bravo#002', agentKey: 'omen', roleType: 'PLAYER' }
+            ],
+            _links: {
+                transfer_captain: { href: '/api/v1/rosters/r-101/captain', method: 'PUT' }
+            }
+        };
+
+        renderRosterUI(roster);
+
+        expect(document.querySelector('[data-transfer-captain="p-001"]')).toBeNull();
+        const btn = document.querySelector('[data-transfer-captain="p-002"]');
+        expect(btn).not.toBeNull();
+        expect(btn.textContent.trim()).toBe('Make Captain');
+    });
+
+    it('GIVEN _links.transfer_captain is absent THEN does NOT render Make Captain button', () => {
+        const roster = {
+            id: 'r-101',
+            captainId: 'p-001',
+            mapName: 'Ascent',
+            status: 'DRAFT',
+            members: [
+                { slot: 1, playerId: 'p-001', playerTag: 'Alpha#001', agentKey: 'jett', roleType: 'CAPTAIN' },
+                { slot: 2, playerId: 'p-002', playerTag: 'Bravo#002', agentKey: 'omen', roleType: 'PLAYER' }
+            ],
+            _links: {}
+        };
+
+        renderRosterUI(roster);
+
+        expect(document.querySelector('[data-transfer-captain]')).toBeNull();
+    });
+
+    it('GIVEN 200 OK on transferCaptain THEN calls PUT /captain and triggers Re-GET updating _links', async () => {
+        const initialRoster = {
+            id: 'r-101',
+            captainId: 'p-001',
+            mapName: 'Ascent',
+            status: 'DRAFT',
+            members: [
+                { slot: 1, playerId: 'p-001', playerTag: 'Alpha#001', agentKey: 'jett', roleType: 'CAPTAIN' },
+                { slot: 2, playerId: 'p-002', playerTag: 'Bravo#002', agentKey: 'omen', roleType: 'PLAYER' }
+            ],
+            _links: {
+                self: { href: '/api/v1/rosters/r-101', method: 'GET' },
+                transfer_captain: { href: '/api/v1/rosters/r-101/captain', method: 'PUT' }
+            }
+        };
+
+        const updatedRoster = {
+            ...initialRoster,
+            captainId: 'p-002',
+            members: [
+                { slot: 1, playerId: 'p-001', playerTag: 'Alpha#001', agentKey: 'jett', roleType: 'PLAYER' },
+                { slot: 2, playerId: 'p-002', playerTag: 'Bravo#002', agentKey: 'omen', roleType: 'CAPTAIN' }
+            ],
+            _links: {
+                self: { href: '/api/v1/rosters/r-101', method: 'GET' }
+            }
+        };
+
+        const fetchMock = vi.spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce({ ok: true, status: 200, json: async () => initialRoster })
+            .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '' })
+            .mockResolvedValueOnce({ ok: true, status: 200, json: async () => updatedRoster });
+
+        await loadRoster();
+        expect(document.querySelector('[data-transfer-captain="p-002"]')).not.toBeNull();
+
+        await transferCaptain('p-002');
+
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+        const [transferUrl, transferOptions] = fetchMock.mock.calls[1];
+        expect(transferUrl).toContain('/api/v1/rosters/r-101/captain');
+        expect(transferOptions.method).toBe('PUT');
+        expect(JSON.parse(transferOptions.body)).toEqual({ newCaptainId: 'p-002' });
+
+        // Після Re-GET кнопка передачі капітанства зникає
+        expect(document.querySelector('[data-transfer-captain="p-002"]')).toBeNull();
+    });
+
+    it.each([
+        [400, 'SELF_CAPTAIN_TRANSFER', 'newCaptainId must differ from the current captain ID'],
+        [403, 'FORBIDDEN_NOT_CAPTAIN', 'Only current captain can transfer captaincy'],
+        [409, 'ROSTER_LOCKED', 'Cannot transfer captain on a LOCKED or ARCHIVED roster']
+    ])('GIVEN %i API error THEN displays error message and does NOT perform Re-GET', async (status, code, message) => {
+        const initialRoster = {
+            id: 'r-101',
+            captainId: 'p-001',
+            mapName: 'Ascent',
+            status: 'DRAFT',
+            members: [
+                { slot: 1, playerId: 'p-001', playerTag: 'Alpha#001', agentKey: 'jett', roleType: 'CAPTAIN' },
+                { slot: 2, playerId: 'p-002', playerTag: 'Bravo#002', agentKey: 'omen', roleType: 'PLAYER' }
+            ],
+            _links: {
+                transfer_captain: { href: '/api/v1/rosters/r-101/captain', method: 'PUT' }
+            }
+        };
+
+        const fetchMock = vi.spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce({ ok: true, status: 200, json: async () => initialRoster })
+            .mockResolvedValueOnce({
+                ok: false,
+                status,
+                text: async () => JSON.stringify({ code, message })
+            });
+
+        await loadRoster();
+        await transferCaptain('p-002');
+
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        const errorEl = document.getElementById('roster-action-error');
+        expect(errorEl).not.toBeNull();
+        expect(errorEl.textContent).toContain(message);
     });
 });

@@ -15,14 +15,21 @@ import reactor.core.publisher.Mono;
 import ua.cdu.edu.fotius.fspm.valorant.roster.application.JwtTokenService;
 
 /**
- * Authenticates incoming API requests by validating the {@code Authorization: Bearer <token>} header.
+ * Authenticates incoming API requests by validating the
+ * {@code Authorization: Bearer <token>} header.
  *
- * <p>The login endpoint ({@code POST /api/v1/auth/login}) is intentionally excluded — it is how
- * clients obtain a token, so it must be publicly accessible.</p>
+ * <p>
+ * The login endpoint ({@code POST /api/v1/auth/login}) is intentionally
+ * excluded — it is how
+ * clients obtain a token, so it must be publicly accessible.
+ * </p>
  *
- * <p>Token validation is stateless: the filter checks the token prefix
- * ({@code jwt-token-for-}) via {@link JwtTokenService}. No database lookup, no signing keys,
- * nothing secret is stored or committed.</p>
+ * <p>
+ * Token validation is stateless: the filter checks the token prefix
+ * ({@code jwt-token-for-}) via {@link JwtTokenService}. No database lookup, no
+ * signing keys,
+ * nothing secret is stored or committed.
+ * </p>
  */
 @Filter(patterns = "/api/v1/**")
 @Singleton
@@ -31,6 +38,7 @@ public class JwtAuthenticationFilter implements HttpServerFilter {
     private static final Logger log = LoggerFactory.getLogger(JwtAuthenticationFilter.class);
 
     private static final String LOGIN_PATH = "/api/v1/auth/login";
+    private static final String HEALTH_PATH = "/api/v1/health";
     private static final String AUTH_HEADER = "Authorization";
     private static final String BEARER_PREFIX = "Bearer ";
 
@@ -47,7 +55,7 @@ public class JwtAuthenticationFilter implements HttpServerFilter {
             ServerFilterChain chain) {
 
         // Login is public — clients need this endpoint to obtain a token
-        if (request.getPath().equals(LOGIN_PATH)) {
+        if (request.getPath().equals(LOGIN_PATH) || request.getPath().equals(HEALTH_PATH)) {
             return chain.proceed(request);
         }
 
