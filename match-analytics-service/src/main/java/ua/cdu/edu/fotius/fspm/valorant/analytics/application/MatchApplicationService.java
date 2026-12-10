@@ -5,17 +5,16 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import io.micronaut.http.HttpStatus;
 import io.micronaut.http.client.exceptions.HttpClientResponseException;
-import io.micronaut.http.exceptions.HttpStatusException;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
+import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.exception.DomainException;
 import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.model.Match;
 import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.model.MatchHistoryRecord;
 import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.model.PlayerPerformance;
+import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.repository.MatchRepository;
 import ua.cdu.edu.fotius.fspm.valorant.analytics.infrastructure.client.RankCalculatorClient;
 import ua.cdu.edu.fotius.fspm.valorant.analytics.infrastructure.client.RosterServiceClient;
-import ua.cdu.edu.fotius.fspm.valorant.analytics.infrastructure.persistence.MatchRepository;
 
 @Singleton
 public class MatchApplicationService {
@@ -61,8 +60,7 @@ public class MatchApplicationService {
             log.info("Match {} persisted successfully", match.getId());
         } catch (Exception e) {
             compensateArchive(rosterId, bearerToken);
-            throw new HttpStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
-                    "Failed to persist match: " + e.getMessage());
+            throw new DomainException("PERSISTENCE_ERROR", "Failed to persist match: " + e.getMessage());
         }
 
         return match;
@@ -76,22 +74,23 @@ public class MatchApplicationService {
         try {
             var roster = rosterClient.getRoster(rosterId, token);
             if ("ARCHIVED".equals(roster.status())) {
-                throw new HttpStatusException(HttpStatus.CONFLICT, "Match already submitted for roster " + rosterId);
+                throw new DomainException("ROSTER_ALREADY_ARCHIVED",
+                        "Match already submitted for roster " + rosterId);
             }
             if (!"LOCKED".equals(roster.status())) {
-                throw new HttpStatusException(HttpStatus.BAD_REQUEST,
+                throw new DomainException("ROSTER_NOT_LOCKED",
                         "Roster must be LOCKED before match submission (current status: " + roster.status() + ")");
             }
-        } catch (HttpStatusException e) {
+        } catch (DomainException e) {
             throw e;
         } catch (HttpClientResponseException e) {
             if (e.getStatus().getCode() == 404) {
-                throw new HttpStatusException(HttpStatus.BAD_REQUEST, "Roster not found for roster " + rosterId);
+                throw new DomainException("ROSTER_NOT_FOUND", "Roster not found for roster " + rosterId);
             }
-            throw new HttpStatusException(HttpStatus.BAD_REQUEST,
+            throw new DomainException("ROSTER_VERIFICATION_FAILED",
                     "Could not verify roster status for roster " + rosterId + ": " + e.getMessage());
         } catch (Exception e) {
-            throw new HttpStatusException(HttpStatus.BAD_REQUEST,
+            throw new DomainException("ROSTER_VERIFICATION_FAILED",
                     "Could not verify roster status for roster " + rosterId + ": " + e.getMessage());
         }
     }
@@ -102,12 +101,13 @@ public class MatchApplicationService {
             log.info("Roster {} archived", rosterId);
         } catch (HttpClientResponseException e) {
             if (e.getStatus().getCode() == 409) {
-                throw new HttpStatusException(HttpStatus.CONFLICT, "Match already submitted for roster " + rosterId);
+                throw new DomainException("ROSTER_ALREADY_ARCHIVED",
+                        "Match already submitted for roster " + rosterId);
             }
-            throw new HttpStatusException(HttpStatus.BAD_REQUEST,
+            throw new DomainException("ROSTER_ARCHIVE_FAILED",
                     "Failed to archive roster " + rosterId + ": " + e.getMessage());
         } catch (Exception e) {
-            throw new HttpStatusException(HttpStatus.BAD_REQUEST,
+            throw new DomainException("ROSTER_ARCHIVE_FAILED",
                     "Failed to archive roster " + rosterId + ": " + e.getMessage());
         }
     }

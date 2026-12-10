@@ -27,80 +27,87 @@ import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.model.Match;
 @Controller("/api/v1/matches")
 public class MatchController {
 
-    private static final Logger log = LoggerFactory.getLogger(MatchController.class);
+        private static final Logger log = LoggerFactory.getLogger(MatchController.class);
 
-    private final MatchApplicationService matchApplicationService;
+        private final MatchApplicationService matchApplicationService;
 
-    @Inject
-    public MatchController(MatchApplicationService matchApplicationService) {
-        this.matchApplicationService = matchApplicationService;
-    }
+        @Inject
+        public MatchController(MatchApplicationService matchApplicationService) {
+                this.matchApplicationService = matchApplicationService;
+        }
 
-    @Serdeable
-    public record MatchSubmissionRequest(String rosterId, String playerId, String mapName, boolean isWin,
-            int roundMargin, int kills, int deaths, int assists, int combatScore, boolean isAfk) {
-    }
+        @Serdeable
+        public record MatchSubmissionRequest(String rosterId, String playerId, String mapName, boolean isWin,
+                        int roundMargin, int kills, int deaths, int assists, int combatScore, boolean isAfk) {
+        }
 
-    @Serdeable
-    public record MatchSubmissionResponse(String matchId, int deltaRR, String tierStatus) {
-    }
+        @Serdeable
+        public record MatchSubmissionResponse(String matchId, int deltaRR, String tierStatus) {
+        }
 
-    @Serdeable
-    public record MatchHistoryItemDto(String matchId, String mapName, String result, int deltaRR, String tierStatus) {
-    }
+        @Serdeable
+        public record MatchHistoryItemDto(String matchId, String mapName, String result, int deltaRR,
+                        String tierStatus) {
+        }
 
-    @Serdeable
-    public record ErrorDto(String code, String message) {
-    }
+        @Serdeable
+        public record ErrorDto(String code, String message) {
+        }
 
-    @ExecuteOn(TaskExecutors.BLOCKING)
-    @Post("/submit")
-    public MatchSubmissionResponse submitMatch(@Body MatchSubmissionRequest request,
-            @Header("Authorization") Optional<String> authHeader) {
-        log.info("POST /matches/submit - rosterId={}, playerId={}", request.rosterId(), request.playerId());
+        @ExecuteOn(TaskExecutors.BLOCKING)
+        @Post("/submit")
+        public MatchSubmissionResponse submitMatch(@Body MatchSubmissionRequest request,
+                        @Header("Authorization") Optional<String> authHeader) {
+                log.info("POST /matches/submit - rosterId={}, playerId={}", request.rosterId(), request.playerId());
 
-        String token = authHeader
-                .filter(h -> !h.isBlank() && h.startsWith("Bearer "))
-                .orElseThrow(() -> new HttpStatusException(HttpStatus.UNAUTHORIZED, "Missing or invalid Bearer token"));
+                String token = authHeader
+                                .filter(h -> !h.isBlank() && h.startsWith("Bearer "))
+                                .orElseThrow(() -> new HttpStatusException(HttpStatus.UNAUTHORIZED,
+                                                "Missing or invalid Bearer token"));
 
-        Match recordedMatch = matchApplicationService.submitMatch(
-                request.rosterId(),
-                request.playerId(),
-                request.mapName(),
-                request.isWin(),
-                request.roundMargin(),
-                request.kills(),
-                request.deaths(),
-                request.assists(),
-                request.combatScore(),
-                request.isAfk(),
-                token);
+                Match recordedMatch = matchApplicationService.submitMatch(
+                                request.rosterId(),
+                                request.playerId(),
+                                request.mapName(),
+                                request.isWin(),
+                                request.roundMargin(),
+                                request.kills(),
+                                request.deaths(),
+                                request.assists(),
+                                request.combatScore(),
+                                request.isAfk(),
+                                token);
 
-        return new MatchSubmissionResponse(
-                recordedMatch.getId(),
-                recordedMatch.getDeltaRR(),
-                recordedMatch.getTierStatus());
-    }
+                return new MatchSubmissionResponse(
+                                recordedMatch.getId(),
+                                recordedMatch.getDeltaRR(),
+                                recordedMatch.getTierStatus());
+        }
 
-    @Get("/history/{playerId}")
-    public HttpResponse<List<MatchHistoryItemDto>> getMatchHistory(String playerId) {
-        log.info("GET /matches/history/{}", playerId);
+        @Get("/history/{playerId}")
+        public HttpResponse<List<MatchHistoryItemDto>> getMatchHistory(String playerId) {
+                log.info("GET /matches/history/{}", playerId);
 
-        List<MatchHistoryItemDto> history = matchApplicationService.getMatchHistory(playerId)
-                .stream()
-                .map(item -> new MatchHistoryItemDto(
-                        item.matchId(),
-                        item.mapName(),
-                        item.result(),
-                        item.deltaRR(),
-                        item.tierStatus()))
-                .toList();
+                List<MatchHistoryItemDto> history = matchApplicationService.getMatchHistory(playerId)
+                                .stream()
+                                .map(item -> new MatchHistoryItemDto(
+                                                item.matchId(),
+                                                item.mapName(),
+                                                item.result(),
+                                                item.deltaRR(),
+                                                item.tierStatus()))
+                                .toList();
 
-        return HttpResponse.ok(history);
-    }
+                return HttpResponse.ok(history);
+        }
 
-    @Error(exception = DomainException.class)
-    public HttpResponse<ErrorDto> handleDomainError(HttpRequest<?> request, DomainException ex) {
-        return HttpResponse.badRequest(new ErrorDto(ex.getCode(), ex.getMessage()));
-    }
+        @Error(exception = DomainException.class)
+        public HttpResponse<ErrorDto> handleDomainError(HttpRequest<?> request, DomainException ex) {
+                HttpStatus status = switch (ex.getCode()) {
+                        case "ROSTER_ALREADY_ARCHIVED" -> HttpStatus.CONFLICT;
+                        case "PERSISTENCE_ERROR" -> HttpStatus.INTERNAL_SERVER_ERROR;
+                        default -> HttpStatus.BAD_REQUEST;
+                };
+                return HttpResponse.status(status).body(new ErrorDto(ex.getCode(), ex.getMessage()));
+        }
 }
